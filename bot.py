@@ -4,17 +4,35 @@ import pandas as pd
 import io
 import re
 import sqlite3
-import os  # ⭐ 비밀 키를 숨기기 위해 추가
+import os
 from datetime import datetime
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ApplicationBuilder, ContextTypes, CommandHandler, MessageHandler, CallbackQueryHandler, filters
+
+# ==========================================
+# ⭐ Render가 요구하는 가짜 웹서버 (Flask)
+# ==========================================
+from flask import Flask
+import threading
+
+app = Flask(__name__)
+
+@app.route('/')
+def home():
+    return "Bot is running"
+
+def run_web():
+    port = int(os.environ.get("PORT", 10000))
+    app.run(host='0.0.0.0', port=port)
+
+threading.Thread(target=run_web, daemon=True).start()
 
 # ==========================================
 # ⚠️ 설정 (비밀 키는 환경변수에서 가져옵니다)
 # ==========================================
 TELEGRAM_TOKEN = os.getenv('TELEGRAM_TOKEN')
 SMS_API_KEY = os.getenv('SMS_API_KEY')
-MY_WALLET_ADDRESS = 'TGoVNkwzjyN8NZyMQtnEwuwwx9wAKGdMaN'  # 지갑 주소는 공개되어도 무방
+MY_WALLET_ADDRESS = 'TGoVNkwzjyN8NZyMQtnEwuwwx9wAKGdMaN'
 USDT_TO_KRW = 1350
 ADMIN_TELEGRAM = 'ngfactory'
 ADMIN_ID = 8543165368
