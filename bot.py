@@ -23,10 +23,8 @@ def home():
 
 def run_web():
     port = int(os.environ.get("PORT", 10000))
-    # ⭐ use_reloader=False 를 추가해서 Flask가 메인 스레드를 잡지 않게 함
     app.run(host='0.0.0.0', port=port, use_reloader=False)
 
-# ⭐ daemon=True 로 설정해서, 메인 프로그램(봇)이 종료되면 같이 종료되게 함
 threading.Thread(target=run_web, daemon=True).start()
 
 # ==========================================
@@ -38,11 +36,11 @@ MY_WALLET_ADDRESS = 'TGoVNkwzjyN8NZyMQtnEwuwwx9wAKGdMaN'
 USDT_TO_KRW = 1350
 ADMIN_TELEGRAM = 'ngfactory'
 ADMIN_ID = 8543165368
-GIF_PATH = '너굴공장.gif'  # ⭐ GitHub에 올린 파일 이름
+GIF_PATH = '너굴공장.gif'
 
 PRICE_SHORT = 50
 PRICE_LONG = 150
-PRICE_PHOTO = 250
+# PRICE_PHOTO = 250  # ⭐ 포토 삭제
 MIN_CHARGE_USDT = 30
 
 # ==========================================
@@ -101,7 +99,7 @@ async def send_admin_alert(context: ContextTypes.DEFAULT_TYPE, message: str):
         print(f"관리자 알림 전송 실패: {e}")
 
 # ==========================================
-# 버튼 생성
+# 버튼 생성 (포토 삭제)
 # ==========================================
 def get_main_keyboard():
     keyboard = [
@@ -114,7 +112,7 @@ def get_main_keyboard():
 def get_send_keyboard():
     keyboard = [
         [InlineKeyboardButton("📝 단문 (70자 이하)", callback_data='type_short'), InlineKeyboardButton("📄 장문 (70자 초과)", callback_data='type_long')],
-        [InlineKeyboardButton("📸 포토 (이미지 포함)", callback_data='type_photo')],
+        # [InlineKeyboardButton("📸 포토 (이미지 포함)", callback_data='type_photo')],  # ⭐ 포토 삭제
         [InlineKeyboardButton("🔙 뒤로가기", callback_data='back_to_main')]
     ]
     return InlineKeyboardMarkup(keyboard)
@@ -166,7 +164,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(caption, reply_markup=get_main_keyboard())
 
 # ==========================================
-# 2. 버튼 콜백
+# 2. 버튼 콜백 (포토 삭제)
 # ==========================================
 async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -179,8 +177,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         text = (
             "💬 문자 발송\n\n발송하실 문자 유형을 선택해주세요.\n\n"
             "• 단문: 내용이 70자 이하일 때\n"
-            "• 장문: 내용이 70자를 초과할 때\n"
-            "• 포토: 이미지를 함께 보낼 때\n\n"
+            "• 장문: 내용이 70자를 초과할 때\n\n"
             f"💰 현재 잔액: {bal_krw:,.0f}원 (약 {bal_usdt:.2f} USDT)"
         )
         await query.message.reply_text(text=text, reply_markup=get_send_keyboard())
@@ -189,8 +186,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         text = (
             "💰 요금안내\n\n"
             "• 단문 (70자 이하): 건당 50원\n"
-            "• 장문 (70자 초과): 건당 150원\n"
-            "• 포토 (이미지 포함): 건당 250원"
+            "• 장문 (70자 초과): 건당 150원"
         )
         await query.message.reply_text(text=text, reply_markup=get_back_keyboard())
         
@@ -229,10 +225,10 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     elif data.startswith('type_'):
         sms_type = data.split('_')[1]
-        type_name = {'short': '단문', 'long': '장문', 'photo': '포토'}.get(sms_type, '문자')
+        # 포토 관련 로직 삭제
         if sms_type == 'photo':
-            await query.message.reply_text(text="📸 포토 발송 (준비 중입니다.)", reply_markup=get_back_keyboard())
             return
+        type_name = {'short': '단문', 'long': '장문'}.get(sms_type, '문자')
         text = (
             f"📝 {type_name} 발송을 선택하셨습니다.\n\n"
             f"전화번호가 적힌 엑셀 파일(.xlsx)을 업로드하거나,\n"
@@ -314,7 +310,7 @@ def verify_transaction(txid):
         return False, "검증 오류가 발생했습니다.", 0
 
 # ==========================================
-# 5. 실제 발송 로직 (잔액 부족 시 충전 안내)
+# 5. 실제 발송 로직
 # ==========================================
 async def execute_send(update: Update, context: ContextTypes.DEFAULT_TYPE, content: str, contacts: list, include_name: bool, unit_price: int, user_id: int):
     total = len(contacts)
@@ -506,7 +502,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         total_count = len(context.user_data['contacts'])
         if sms_type == 'short': unit_price = PRICE_SHORT
         elif sms_type == 'long': unit_price = PRICE_LONG
-        else: unit_price = PRICE_PHOTO
+        # else: unit_price = PRICE_PHOTO  # ⭐ 포토 삭제
         context.user_data['unit_price'] = unit_price
         context.user_data['total_price'] = total_count * unit_price
         
