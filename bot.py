@@ -23,12 +23,14 @@ def home():
 
 def run_web():
     port = int(os.environ.get("PORT", 10000))
-    app.run(host='0.0.0.0', port=port)
+    # ⭐ use_reloader=False 를 추가해서 Flask가 메인 스레드를 잡지 않게 함
+    app.run(host='0.0.0.0', port=port, use_reloader=False)
 
+# ⭐ daemon=True 로 설정해서, 메인 프로그램(봇)이 종료되면 같이 종료되게 함
 threading.Thread(target=run_web, daemon=True).start()
 
 # ==========================================
-# ⚠️ 설정 (비밀 키는 환경변수에서 가져옵니다)
+# ⚠️ 설정
 # ==========================================
 TELEGRAM_TOKEN = os.getenv('TELEGRAM_TOKEN')
 SMS_API_KEY = os.getenv('SMS_API_KEY')
@@ -36,7 +38,7 @@ MY_WALLET_ADDRESS = 'TGoVNkwzjyN8NZyMQtnEwuwwx9wAKGdMaN'
 USDT_TO_KRW = 1350
 ADMIN_TELEGRAM = 'ngfactory'
 ADMIN_ID = 8543165368
-GIF_PATH = r'C:\Users\PC\OneDrive\Desktop\너굴공장.gif'
+GIF_PATH = '너굴공장.gif'  # ⭐ GitHub에 올린 파일 이름
 
 PRICE_SHORT = 50
 PRICE_LONG = 150
@@ -312,7 +314,7 @@ def verify_transaction(txid):
         return False, "검증 오류가 발생했습니다.", 0
 
 # ==========================================
-# 5. 실제 발송 로직
+# 5. 실제 발송 로직 (잔액 부족 시 충전 안내)
 # ==========================================
 async def execute_send(update: Update, context: ContextTypes.DEFAULT_TYPE, content: str, contacts: list, include_name: bool, unit_price: int, user_id: int):
     total = len(contacts)
@@ -320,7 +322,17 @@ async def execute_send(update: Update, context: ContextTypes.DEFAULT_TYPE, conte
     bal_krw, bal_usdt = get_balance(user_id)
     
     if bal_krw < total_cost:
-        await update.message.reply_text(f"❌ 잔액이 부족합니다.\n\n• 필요 금액: {total_cost:,}원\n• 현재 잔액: {bal_krw:,.0f}원\n\n[💳 충전방법안내] 메뉴에서 충전 후 다시 시도해주세요.")
+        keyboard = [
+            [InlineKeyboardButton("💳 충전방법안내 바로가기", callback_data='charge_info')],
+            [InlineKeyboardButton("🔙 메인으로", callback_data='back_to_main')]
+        ]
+        await update.message.reply_text(
+            f"❌ **잔액이 부족합니다.**\n\n"
+            f"• 필요 금액: {total_cost:,}원\n"
+            f"• 현재 잔액: {bal_krw:,.0f}원\n\n"
+            f"아래 버튼을 눌러 충전하신 후 다시 시도해주세요.",
+            reply_markup=InlineKeyboardMarkup(keyboard)
+        )
         return
     
     progress_messages = []
