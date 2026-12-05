@@ -40,17 +40,27 @@ GIF_PATH = '너굴공장.gif'
 
 PRICE_SHORT = 50
 PRICE_LONG = 150
-# PRICE_PHOTO = 250  # ⭐ 포토 삭제
 MIN_CHARGE_USDT = 30
 
 # ==========================================
-# DB 초기화
+# DB 초기화 (TxID 중복 방지 + 지갑 주소 저장)
 # ==========================================
 def init_db():
     conn = sqlite3.connect('transactions.db')
     c = conn.cursor()
-    c.execute('''CREATE TABLE IF NOT EXISTS used_txids (txid TEXT PRIMARY KEY, user_id INTEGER, amount REAL, used_at TIMESTAMP)''')
-    c.execute('''CREATE TABLE IF NOT EXISTS user_balance (user_id INTEGER PRIMARY KEY, balance_krw REAL DEFAULT 0, balance_usdt REAL DEFAULT 0, last_updated TIMESTAMP)''')
+    c.execute('''CREATE TABLE IF NOT EXISTS used_txids (
+                    txid TEXT PRIMARY KEY,
+                    user_id INTEGER,
+                    amount REAL,
+                    sender_address TEXT,
+                    used_at TIMESTAMP
+                 )''')
+    c.execute('''CREATE TABLE IF NOT EXISTS user_balance (
+                    user_id INTEGER PRIMARY KEY,
+                    balance_krw REAL DEFAULT 0,
+                    balance_usdt REAL DEFAULT 0,
+                    last_updated TIMESTAMP
+                 )''')
     conn.commit()
     conn.close()
 
@@ -62,10 +72,10 @@ def is_txid_used(txid):
     conn.close()
     return result is not None
 
-def save_txid(txid, user_id, amount):
+def save_txid(txid, user_id, amount, sender_address):
     conn = sqlite3.connect('transactions.db')
     c = conn.cursor()
-    c.execute("INSERT INTO used_txids VALUES (?, ?, ?, ?)", (txid, user_id, amount, datetime.now()))
+    c.execute("INSERT INTO used_txids VALUES (?, ?, ?, ?, ?)", (txid, user_id, amount, sender_address, datetime.now()))
     conn.commit()
     conn.close()
 
@@ -99,7 +109,7 @@ async def send_admin_alert(context: ContextTypes.DEFAULT_TYPE, message: str):
         print(f"관리자 알림 전송 실패: {e}")
 
 # ==========================================
-# 버튼 생성 (포토 삭제)
+# 버튼 생성
 # ==========================================
 def get_main_keyboard():
     keyboard = [
@@ -112,7 +122,6 @@ def get_main_keyboard():
 def get_send_keyboard():
     keyboard = [
         [InlineKeyboardButton("📝 단문 (70자 이하)", callback_data='type_short'), InlineKeyboardButton("📄 장문 (70자 초과)", callback_data='type_long')],
-        # [InlineKeyboardButton("📸 포토 (이미지 포함)", callback_data='type_photo')],  # ⭐ 포토 삭제
         [InlineKeyboardButton("🔙 뒤로가기", callback_data='back_to_main')]
     ]
     return InlineKeyboardMarkup(keyboard)
@@ -164,7 +173,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(caption, reply_markup=get_main_keyboard())
 
 # ==========================================
-# 2. 버튼 콜백 (포토 삭제)
+# 2. 버튼 콜백 (TxID + 지갑 주소 입력 단계 추가)
 # ==========================================
 async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -202,6 +211,10 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"아래 지갑 주소로 원하시는 금액을 보내주세요.\n\n"
             f"지갑 주소 (TRC-20):\n"
             f"`{MY_WALLET_ADDRESS}`\n\n"
+            "3. 입금 후 안내\n"
+            "⚠️ 중복 방지를 위해 아래 두 가지를 입력해주셔야 충전이 완료됩니다.\n"
+            "• 트랜잭션 해시 (TxID)\n"
+            "• 본인의 지갑 주소 (보낸 주소)\n\n"
             "입금 후 아래 [입금 완료 (TxID 입력)] 버튼을 눌러주세요."
         )
         keyboard = [[InlineKeyboardButton("✅ 입금 완료 (TxID 입력)", callback_data='charge_txid')],
@@ -210,7 +223,11 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     elif data == 'charge_txid':
         context.user_data['waiting_txid'] = True
-        text = "📝 트랜잭션 해시(TxID)를 입력해주세요.\n\n입금하실 때 사용한 트랜잭션 해시(긴 영문+숫자)를 복사해서 붙여넣어 주세요."
+        context.user_data['charge_step'] = 'txid'  # ⭐ 단계 추가
+        text = (
+            "📝 **1단계: 트랜잭션 해시(TxID) 입력**\n\n"
+            "입금하실 때 사용한 트랜잭션 해시(긴 영문+숫자)를 복사해서 붙여넣어 주세요."
+        )
         await query.message.reply_text(text=text)
 
     elif data == 'my_balance':
@@ -225,7 +242,6 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     elif data.startswith('type_'):
         sms_type = data.split('_')[1]
-        # 포토 관련 로직 삭제
         if sms_type == 'photo':
             return
         type_name = {'short': '단문', 'long': '장문'}.get(sms_type, '문자')
@@ -281,9 +297,9 @@ def extract_contacts(raw_texts):
     return unique_results
 
 # ==========================================
-# 4. 트랜잭션 검증
+# 4. 트랜잭션 검증 (TxID + 보낸 지갑 주소 확인)
 # ==========================================
-def verify_transaction(txid):
+def verify_transaction(txid, expected_amount_usdt, sender_address):
     try:
         url = f"https://api.trongrid.io/v1/transactions/{txid}"
         res = requests.get(url, timeout=10)
@@ -293,8 +309,26 @@ def verify_transaction(txid):
         tx = data['data'][0]
         if is_txid_used(txid): return False, "이미 사용된 트랜잭션입니다.", 0
         if not tx.get('ret', [{}])[0].get('contractRet') == 'SUCCESS': return False, "실패한 트랜잭션입니다.", 0
+        
         contract = tx.get('raw_data', {}).get('contract', [{}])[0]
         if contract.get('type') != 'TriggerSmartContract': return False, "USDT(TRC-20) 전송 트랜잭션이 아닙니다.", 0
+        
+        # ⭐ 보낸 주소 확인 (owner_address)
+        contract_data = contract.get('parameter', {}).get('value', {})
+        owner_hex = contract_data.get('owner_address', '')
+        
+        # hex 주소를 Base58 주소로 변환 (TronGrid API 사용)
+        if owner_hex:
+            try:
+                convert_url = f"https://api.trongrid.io/wallet/validateaddress"
+                convert_res = requests.post(convert_url, json={"address": owner_hex}, timeout=5)
+                if convert_res.status_code == 200:
+                    owner_base58 = convert_res.json().get('base58checkAddress', '')
+                    # ⭐ 입력한 지갑 주소와 비교
+                    if owner_base58.lower() != sender_address.lower():
+                        return False, f"보낸 주소가 일치하지 않습니다.\n(입력한 주소: {sender_address}, 실제 보낸 주소: {owner_base58})", 0
+            except:
+                pass  # 주소 변환 실패 시 무시 (금액 검증은 계속 진행)
         
         trc20_url = f"https://api.trongrid.io/v1/accounts/{MY_WALLET_ADDRESS}/transactions/trc20?limit=50"
         trc20_res = requests.get(trc20_url, timeout=10)
@@ -429,52 +463,75 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await loading_msg.edit_text(f"❌ 파일 처리 중 에러: {str(e)}")
 
 # ==========================================
-# 7. 텍스트 메시지 처리
+# 7. 텍스트 메시지 처리 (TxID + 지갑 주소 입력 단계)
 # ==========================================
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text
     if text.startswith('/'): return
     user_id = update.effective_user.id
 
+    # 1. TxID 입력 대기 중
     if context.user_data.get('waiting_txid'):
-        txid = text.strip()
-        checking_msg = await update.message.reply_text("⏳ 입금 확인 중입니다. 시간이 다소 소요될 수 있으니 잠시만 기다려주세요...")
-        success, message, amount = verify_transaction(txid)
+        charge_step = context.user_data.get('charge_step', 'txid')
         
-        if not success:
-            await checking_msg.edit_text(f"❌ 입금이 확인되지 않았습니다.\n\n사유: {message}")
-            return
-        if amount < MIN_CHARGE_USDT:
-            await checking_msg.edit_text(f"❌ 최소 충전 금액 미달\n\n• 입금하신 금액: {amount:.2f} USDT\n• 최소 충전 금액: {MIN_CHARGE_USDT} USDT\n\n30테더 미만 입금 시에는 충전이 불가합니다. 다시 확인해주세요.")
+        if charge_step == 'txid':
+            # ⭐ TxID 입력 받기
+            context.user_data['charge_txid'] = text.strip()
+            context.user_data['charge_step'] = 'address'
+            await update.message.reply_text(
+                "📝 **2단계: 본인 지갑 주소 입력**\n\n"
+                "입금하실 때 사용한 **본인의 지갑 주소(보낸 주소)** 를 입력해주세요.\n"
+                "(예: T로 시작하는 주소)"
+            )
             return
             
-        save_txid(txid, user_id, amount)
-        charge_krw = round(amount * USDT_TO_KRW, 0)
-        update_balance(user_id, charge_krw, amount)
-        
-        new_bal_krw, new_bal_usdt = get_balance(user_id)
-        await checking_msg.edit_text(
-            f"✅ 충전이 완료되었습니다!\n\n"
-            f"• 충전 금액: {amount:.2f} USDT (약 {charge_krw:,.0f}원)\n"
-            f"• 현재 잔액: {new_bal_krw:,.0f}원 (약 {new_bal_usdt:.2f} USDT)\n\n"
-            f"이제 [💬 문자 발송] 메뉴에서 주문을 넣어주세요!"
-        )
-        
-        user = update.effective_user
-        customer_name = user.first_name or "고객"
-        username = f"@{user.username}" if user.username else "아이디 없음"
-        admin_msg = (
-            f"💰 [충전 완료 알림]\n"
-            f"• 고객: {customer_name} ({username})\n"
-            f"• 고유 ID: {user_id}\n"
-            f"• 충전 금액: {amount:.2f} USDT (약 {charge_krw:,.0f}원)\n"
-            f"• 현재 잔액: {new_bal_krw:,.0f}원 ({new_bal_usdt:.2f} USDT)"
-        )
-        await send_admin_alert(context, admin_msg)
-        
-        context.user_data.clear()
-        return
+        elif charge_step == 'address':
+            # ⭐ 지갑 주소 입력 받고 검증
+            txid = context.user_data.get('charge_txid', '')
+            sender_address = text.strip()
+            
+            checking_msg = await update.message.reply_text("⏳ 입금 확인 중입니다. 시간이 다소 소요될 수 있으니 잠시만 기다려주세요...")
+            
+            success, message, amount = verify_transaction(txid, 0, sender_address)
+            
+            if not success:
+                await checking_msg.edit_text(f"❌ 입금이 확인되지 않았습니다.\n\n사유: {message}")
+                context.user_data.clear()
+                return
+            if amount < MIN_CHARGE_USDT:
+                await checking_msg.edit_text(f"❌ 최소 충전 금액 미달\n\n• 입금하신 금액: {amount:.2f} USDT\n• 최소 충전 금액: {MIN_CHARGE_USDT} USDT\n\n30테더 미만 입금 시에는 충전이 불가합니다. 다시 확인해주세요.")
+                context.user_data.clear()
+                return
+                
+            save_txid(txid, user_id, amount, sender_address)
+            charge_krw = round(amount * USDT_TO_KRW, 0)
+            update_balance(user_id, charge_krw, amount)
+            
+            new_bal_krw, new_bal_usdt = get_balance(user_id)
+            await checking_msg.edit_text(
+                f"✅ 충전이 완료되었습니다!\n\n"
+                f"• 충전 금액: {amount:.2f} USDT (약 {charge_krw:,.0f}원)\n"
+                f"• 현재 잔액: {new_bal_krw:,.0f}원 (약 {new_bal_usdt:.2f} USDT)\n\n"
+                f"이제 [💬 문자 발송] 메뉴에서 주문을 넣어주세요!"
+            )
+            
+            user = update.effective_user
+            customer_name = user.first_name or "고객"
+            username = f"@{user.username}" if user.username else "아이디 없음"
+            admin_msg = (
+                f"💰 [충전 완료 알림]\n"
+                f"• 고객: {customer_name} ({username})\n"
+                f"• 고유 ID: {user_id}\n"
+                f"• 충전 금액: {amount:.2f} USDT (약 {charge_krw:,.0f}원)\n"
+                f"• 보낸 주소: {sender_address}\n"
+                f"• 현재 잔액: {new_bal_krw:,.0f}원 ({new_bal_usdt:.2f} USDT)"
+            )
+            await send_admin_alert(context, admin_msg)
+            
+            context.user_data.clear()
+            return
 
+    # 2. 번호 입력 단계
     if not context.user_data.get('contacts'):
         raw_texts = text.split('\n')
         contacts = extract_contacts(raw_texts)
@@ -483,6 +540,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(f"✅ 총 {len(contacts)}건의 번호를 찾았습니다.\n\n이제 보내실 문자 내용을 입력해주세요.")
         return
 
+    # 3. 실수 방지
     if context.user_data.get('contacts') and not context.user_data.get('total_price'):
         temp_contacts = extract_contacts(text.split('\n'))
         if len(temp_contacts) >= 2:
@@ -490,6 +548,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(f"🔄 전화번호를 새로 입력하신 것 같아 다시 세팅했습니다.\n\n✅ 총 {len(temp_contacts)}건의 번호를 찾았습니다.\n\n이제 보내실 문자 내용을 입력해주세요.")
             return
 
+    # 4. 내용 입력 단계
     if context.user_data.get('contacts') and not context.user_data.get('total_price'):
         byte_len = len(text.encode('utf-8'))
         sms_type = context.user_data.get('sms_type', 'short')
@@ -502,7 +561,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         total_count = len(context.user_data['contacts'])
         if sms_type == 'short': unit_price = PRICE_SHORT
         elif sms_type == 'long': unit_price = PRICE_LONG
-        # else: unit_price = PRICE_PHOTO  # ⭐ 포토 삭제
         context.user_data['unit_price'] = unit_price
         context.user_data['total_price'] = total_count * unit_price
         
