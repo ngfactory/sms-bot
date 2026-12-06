@@ -43,7 +43,7 @@ PRICE_LONG = 150
 MIN_CHARGE_USDT = 30
 
 # ==========================================
-# DB 초기화 (TxID 중복 방지 + 지갑 주소 저장)
+# DB 초기화
 # ==========================================
 def init_db():
     conn = sqlite3.connect('transactions.db')
@@ -115,7 +115,7 @@ def get_main_keyboard():
     keyboard = [
         [InlineKeyboardButton("💬 문자 발송", callback_data='menu_send'), InlineKeyboardButton("💰 요금안내", callback_data='price_info')],
         [InlineKeyboardButton("💳 충전방법안내", callback_data='charge_info'), InlineKeyboardButton("💵 보유금", callback_data='my_balance')],
-        [InlineKeyboardButton("🎧 고객센터", url=f"https://t.me/{ADMIN_TELEGRAM}")]
+        [InlineKeyboardButton("📋 내 주문 내역", callback_data='my_order'), InlineKeyboardButton("🎧 고객센터", url=f"https://t.me/{ADMIN_TELEGRAM}")]
     ]
     return InlineKeyboardMarkup(keyboard)
 
@@ -173,13 +173,19 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(caption, reply_markup=get_main_keyboard())
 
 # ==========================================
-# 2. 버튼 콜백 (TxID + 지갑 주소 입력 단계 추가)
+# 2. 버튼 콜백 (메시지 삭제 기능 추가)
 # ==========================================
 async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
     data = query.data
     user_id = update.effective_user.id
+
+    # ⭐ 메시지 삭제 (이전 메시지 지우기)
+    try:
+        await query.message.delete()
+    except:
+        pass
 
     if data == 'menu_send':
         bal_krw, bal_usdt = get_balance(user_id)
@@ -223,7 +229,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     elif data == 'charge_txid':
         context.user_data['waiting_txid'] = True
-        context.user_data['charge_step'] = 'txid'  # ⭐ 단계 추가
+        context.user_data['charge_step'] = 'txid'
         text = (
             "📝 **1단계: 트랜잭션 해시(TxID) 입력**\n\n"
             "입금하실 때 사용한 트랜잭션 해시(긴 영문+숫자)를 복사해서 붙여넣어 주세요."
@@ -239,6 +245,32 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"(잔액은 충전 후 자동으로 누적되며, 발송 시 차감됩니다.)"
         )
         await query.message.reply_text(text=text, reply_markup=get_back_keyboard())
+
+    # ⭐ 내 주문 내역 확인 버튼
+    elif data == 'my_order':
+        contacts = context.user_data.get('contacts', [])
+        content = context.user_data.get('content', '')
+        total_count = len(contacts) if contacts else 0
+        unit_price = context.user_data.get('unit_price', 0)
+        total_price = context.user_data.get('total_price', 0)
+        sms_type = context.user_data.get('sms_type', 'short')
+        include_name = context.user_data.get('include_name', False)
+        
+        if total_count == 0:
+            text = "📋 아직 진행 중인 주문이 없습니다.\n\n[💬 문자 발송] 메뉴에서 새 주문을 시작해주세요."
+        else:
+            type_name = {'short': '단문', 'long': '장문'}.get(sms_type, '문자')
+            name_text = "이름 포함" if include_name else "이름 미포함"
+            text = (
+                f"📋 **내 주문 내역**\n\n"
+                f"• 발송 유형: {type_name}\n"
+                f"• 이름 포함: {name_text}\n"
+                f"• 발송 건수: {total_count:,}건\n"
+                f"• 단가: {unit_price:,}원\n"
+                f"• **총 결제 금액: {total_price:,}원**\n\n"
+                f"• 문자 내용: {content[:50]}{'...' if len(content) > 50 else ''}"
+            )
+        await query.message.reply_text(text=text, reply_markup=get_back_keyboard(), parse_mode='Markdown')
 
     elif data.startswith('type_'):
         sms_type = data.split('_')[1]
@@ -297,7 +329,7 @@ def extract_contacts(raw_texts):
     return unique_results
 
 # ==========================================
-# 4. 트랜잭션 검증 (TxID + 보낸 지갑 주소 확인)
+# 4. 트랜잭션 검증
 # ==========================================
 def verify_transaction(txid, expected_amount_usdt, sender_address):
     try:
@@ -313,22 +345,19 @@ def verify_transaction(txid, expected_amount_usdt, sender_address):
         contract = tx.get('raw_data', {}).get('contract', [{}])[0]
         if contract.get('type') != 'TriggerSmartContract': return False, "USDT(TRC-20) 전송 트랜잭션이 아닙니다.", 0
         
-        # ⭐ 보낸 주소 확인 (owner_address)
         contract_data = contract.get('parameter', {}).get('value', {})
         owner_hex = contract_data.get('owner_address', '')
         
-        # hex 주소를 Base58 주소로 변환 (TronGrid API 사용)
         if owner_hex:
             try:
                 convert_url = f"https://api.trongrid.io/wallet/validateaddress"
                 convert_res = requests.post(convert_url, json={"address": owner_hex}, timeout=5)
                 if convert_res.status_code == 200:
                     owner_base58 = convert_res.json().get('base58checkAddress', '')
-                    # ⭐ 입력한 지갑 주소와 비교
                     if owner_base58.lower() != sender_address.lower():
                         return False, f"보낸 주소가 일치하지 않습니다.\n(입력한 주소: {sender_address}, 실제 보낸 주소: {owner_base58})", 0
             except:
-                pass  # 주소 변환 실패 시 무시 (금액 검증은 계속 진행)
+                pass
         
         trc20_url = f"https://api.trongrid.io/v1/accounts/{MY_WALLET_ADDRESS}/transactions/trc20?limit=50"
         trc20_res = requests.get(trc20_url, timeout=10)
@@ -463,7 +492,7 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await loading_msg.edit_text(f"❌ 파일 처리 중 에러: {str(e)}")
 
 # ==========================================
-# 7. 텍스트 메시지 처리 (TxID + 지갑 주소 입력 단계)
+# 7. 텍스트 메시지 처리
 # ==========================================
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text
@@ -475,7 +504,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         charge_step = context.user_data.get('charge_step', 'txid')
         
         if charge_step == 'txid':
-            # ⭐ TxID 입력 받기
             context.user_data['charge_txid'] = text.strip()
             context.user_data['charge_step'] = 'address'
             await update.message.reply_text(
@@ -486,7 +514,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
             
         elif charge_step == 'address':
-            # ⭐ 지갑 주소 입력 받고 검증
             txid = context.user_data.get('charge_txid', '')
             sender_address = text.strip()
             
