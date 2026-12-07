@@ -5,7 +5,7 @@ import io
 import re
 import sqlite3
 import os
-from datetime import datetime, timedelta  # ⭐ timezone 대신 timedelta만 사용
+from datetime import datetime, timedelta
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ApplicationBuilder, ContextTypes, CommandHandler, MessageHandler, CallbackQueryHandler, filters
 
@@ -42,7 +42,6 @@ PRICE_SHORT = 50
 PRICE_LONG = 150
 MIN_CHARGE_USDT = 30
 
-# ⭐ 한국 시간(KST) 함수 (서버 시간대와 무관하게 9시간 더하기)
 def get_kst_now():
     return datetime.now() + timedelta(hours=9)
 
@@ -108,7 +107,7 @@ def update_balance(user_id, krw_amount, usdt_amount):
 # ==========================================
 async def send_admin_alert(context: ContextTypes.DEFAULT_TYPE, message: str):
     try:
-        await context.bot.send_message(chat_id=ADMIN_ID, text=message)
+        await context.bot.send_message(chat_id=ADMIN_ID, text=message, parse_mode='Markdown')
     except Exception as e:
         print(f"관리자 알림 전송 실패: {e}")
 
@@ -158,14 +157,13 @@ def get_final_keyboard():
     return InlineKeyboardMarkup(keyboard)
 
 # ==========================================
-# 1. /start 명령어 (한국 시간 적용)
+# 1. /start 명령어 (인삿말 볼드체 적용)
 # ==========================================
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     customer_name = user.first_name or "고객"
     username = f"@{user.username}" if user.username else "아이디 없음"
     
-    # ⭐ 한국 시간으로 변환
     now_kst = get_kst_now().strftime('%Y-%m-%d %H:%M:%S')
     
     admin_msg = (
@@ -177,18 +175,19 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
     await send_admin_alert(context, admin_msg)
     
+    # ⭐ 볼드체 적용
     caption = (
-        "🦝 24시 너굴공장에 오신 것을 환영합니다.\n\n"
-        "✅ 국내 최저가 대량문자 발송 서비스\n"
-        "✅ 24시간 자동 발송 시스템 운영\n"
-        "✅ 실시간 잔액 및 발송 내역 확인\n\n"
+        "🦝 **24시 너굴공장**에 오신 것을 환영합니다.\n\n"
+        "✅ **국내 최저가** 대량문자 발송 서비스\n"
+        "✅ **24시간** 자동 발송 시스템 운영\n"
+        "✅ **실시간** 잔액 및 발송 내역 확인\n\n"
         "아래 메뉴에서 원하시는 항목을 선택해주세요."
     )
     try:
         with open(GIF_PATH, 'rb') as gif:
-            await update.message.reply_animation(animation=gif, caption=caption, reply_markup=get_main_keyboard())
+            await update.message.reply_animation(animation=gif, caption=caption, reply_markup=get_main_keyboard(), parse_mode='Markdown')
     except FileNotFoundError:
-        await update.message.reply_text(caption, reply_markup=get_main_keyboard())
+        await update.message.reply_text(caption, reply_markup=get_main_keyboard(), parse_mode='Markdown')
 
 # ==========================================
 # 2. 버튼 콜백
