@@ -109,7 +109,7 @@ async def send_admin_alert(context: ContextTypes.DEFAULT_TYPE, message: str):
         print(f"관리자 알림 전송 실패: {e}")
 
 # ==========================================
-# 버튼 생성 (모든 화면에 뒤로가기 + 메인으로)
+# 버튼 생성
 # ==========================================
 def get_main_keyboard():
     keyboard = [
@@ -183,7 +183,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(caption, reply_markup=get_main_keyboard())
 
 # ==========================================
-# 2. 버튼 콜백 (모든 화면에 뒤로가기 + 메인으로)
+# 2. 버튼 콜백
 # ==========================================
 async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -360,18 +360,27 @@ async def execute_send(update: Update, context: ContextTypes.DEFAULT_TYPE, conte
     total_cost = total * unit_price
     bal_krw, bal_usdt = get_balance(user_id)
     
+    # ⭐ 4번: 잔액 부족 시 "충전 후 이어하기" 버튼
     if bal_krw < total_cost:
         keyboard = [
             [InlineKeyboardButton("💳 충전방법안내 바로가기", callback_data='charge_info')],
-            [InlineKeyboardButton("🔙 뒤로가기", callback_data='menu_send'), InlineKeyboardButton("🏠 메인으로", callback_data='back_to_main')]
+            [InlineKeyboardButton("🔄 아까 주문 이어서 하기", callback_data='resume_order')],
+            [InlineKeyboardButton("🏠 메인으로", callback_data='back_to_main')]
         ]
         await update.message.reply_text(
             f"❌ **잔액이 부족합니다.**\n\n"
             f"• 필요 금액: {total_cost:,}원\n"
             f"• 현재 잔액: {bal_krw:,.0f}원\n\n"
-            f"아래 버튼을 눌러 충전하신 후 다시 시도해주세요.",
+            f"아래 버튼을 눌러 충전하신 후, 이어서 주문하실 수 있습니다.",
             reply_markup=InlineKeyboardMarkup(keyboard)
         )
+        # ⭐ 주문 정보를 임시 저장 (이어하기용)
+        context.user_data['pending_order'] = {
+            'content': content,
+            'contacts': contacts,
+            'include_name': include_name,
+            'unit_price': unit_price
+        }
         return
     
     progress_messages = []
@@ -413,6 +422,7 @@ async def execute_send(update: Update, context: ContextTypes.DEFAULT_TYPE, conte
     update_balance(user_id, -actual_cost, -(actual_cost / USDT_TO_KRW))
     new_bal_krw, new_bal_usdt = get_balance(user_id)
     
+    # ⭐ 8번: 감성적인 마무리 문구
     result_text = (
         "📜 [거래 완료증]\n"
         "━━━━━━━━━━━━━━━\n"
@@ -427,7 +437,7 @@ async def execute_send(update: Update, context: ContextTypes.DEFAULT_TYPE, conte
     )
     if fail_count > 0:
         result_text += f"⚠️ 실패한 {fail_count}건은 잔액으로 보존되었습니다.\n\n"
-    result_text += "이용해주셔서 감사합니다. 🙏\n문의사항은 아래 버튼을 눌러주세요."
+    result_text += "이용해주셔서 감사합니다 고객님. 다음에 또 찾아주세요🦝"
     
     for m in progress_messages:
         try: await m.delete()
@@ -502,12 +512,22 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             
             success, message, amount = verify_transaction(txid, 0, sender_address)
             
+            # ⭐ 5번: 친절한 에러 메시지
             if not success:
-                await checking_msg.edit_text(f"❌ 입금이 확인되지 않았습니다.\n\n사유: {message}")
+                await checking_msg.edit_text(
+                    f"❌ 입금이 확인되지 않았습니다.\n\n"
+                    f"입력에 착오가 있다면 다시 한 번 확인해주세요.\n\n"
+                    f"사유: {message}"
+                )
                 context.user_data.clear()
                 return
             if amount < MIN_CHARGE_USDT:
-                await checking_msg.edit_text(f"❌ 최소 충전 금액 미달\n\n• 입금하신 금액: {amount:.2f} USDT\n• 최소 충전 금액: {MIN_CHARGE_USDT} USDT\n\n30테더 미만 입금 시에는 충전이 불가합니다. 다시 확인해주세요.")
+                await checking_msg.edit_text(
+                    f"❌ 최소 충전 금액 미달\n\n"
+                    f"• 입금하신 금액: {amount:.2f} USDT\n"
+                    f"• 최소 충전 금액: {MIN_CHARGE_USDT} USDT\n\n"
+                    f"30테더 미만 입금 시에는 충전이 불가합니다. 다시 확인해주세요."
+                )
                 context.user_data.clear()
                 return
                 
