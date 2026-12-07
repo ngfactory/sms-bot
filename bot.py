@@ -251,6 +251,18 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         await query.message.reply_text(text=text, reply_markup=get_back_keyboard())
 
+    # ⭐ 이어하기 버튼 처리
+    elif data == 'resume_order':
+        pending = context.user_data.get('pending_order')
+        if not pending:
+            await query.message.reply_text("❌ 이어서 할 주문이 없습니다. 처음부터 다시 시작해주세요.")
+            return
+        
+        # 저장된 주문 정보로 발송 실행
+        await execute_send(update, context, pending['content'], pending['contacts'], pending['include_name'], pending['unit_price'], user_id)
+        context.user_data.pop('pending_order', None)
+        return
+
     elif data.startswith('type_'):
         sms_type = data.split('_')[1]
         if sms_type == 'photo':
@@ -360,21 +372,21 @@ async def execute_send(update: Update, context: ContextTypes.DEFAULT_TYPE, conte
     total_cost = total * unit_price
     bal_krw, bal_usdt = get_balance(user_id)
     
-    # ⭐ 4번: 잔액 부족 시 "충전 후 이어하기" 버튼
+    # ⭐ 잔액 부족 시: 주문 정보 저장 + 충전 안내
     if bal_krw < total_cost:
         keyboard = [
             [InlineKeyboardButton("💳 충전방법안내 바로가기", callback_data='charge_info')],
-            [InlineKeyboardButton("🔄 아까 주문 이어서 하기", callback_data='resume_order')],
             [InlineKeyboardButton("🏠 메인으로", callback_data='back_to_main')]
         ]
         await update.message.reply_text(
             f"❌ **잔액이 부족합니다.**\n\n"
             f"• 필요 금액: {total_cost:,}원\n"
             f"• 현재 잔액: {bal_krw:,.0f}원\n\n"
-            f"아래 버튼을 눌러 충전하신 후, 이어서 주문하실 수 있습니다.",
+            f"충전 후, 아까 주문을 이어서 하실 수 있습니다.\n"
+            f"아래 버튼을 눌러 충전해주세요.",
             reply_markup=InlineKeyboardMarkup(keyboard)
         )
-        # ⭐ 주문 정보를 임시 저장 (이어하기용)
+        # 주문 정보 임시 저장
         context.user_data['pending_order'] = {
             'content': content,
             'contacts': contacts,
@@ -422,7 +434,6 @@ async def execute_send(update: Update, context: ContextTypes.DEFAULT_TYPE, conte
     update_balance(user_id, -actual_cost, -(actual_cost / USDT_TO_KRW))
     new_bal_krw, new_bal_usdt = get_balance(user_id)
     
-    # ⭐ 8번: 감성적인 마무리 문구
     result_text = (
         "📜 [거래 완료증]\n"
         "━━━━━━━━━━━━━━━\n"
@@ -512,7 +523,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             
             success, message, amount = verify_transaction(txid, 0, sender_address)
             
-            # ⭐ 5번: 친절한 에러 메시지
             if not success:
                 await checking_msg.edit_text(
                     f"❌ 입금이 확인되지 않았습니다.\n\n"
@@ -536,12 +546,27 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             update_balance(user_id, charge_krw, amount)
             
             new_bal_krw, new_bal_usdt = get_balance(user_id)
-            await checking_msg.edit_text(
-                f"✅ 충전이 완료되었습니다!\n\n"
-                f"• 충전 금액: {amount:.2f} USDT (약 {charge_krw:,.0f}원)\n"
-                f"• 현재 잔액: {new_bal_krw:,.0f}원 (약 {new_bal_usdt:.2f} USDT)\n\n"
-                f"이제 [💬 문자 발송] 메뉴에서 주문을 넣어주세요!"
-            )
+            
+            # ⭐ 충전 완료 후, 이어서 할 주문이 있으면 버튼 표시
+            pending = context.user_data.get('pending_order')
+            if pending:
+                keyboard = [[InlineKeyboardButton("🔄 아까 주문 이어서 하기", callback_data='resume_order')],
+                            [InlineKeyboardButton("🏠 메인으로", callback_data='back_to_main')]]
+                await checking_msg.edit_text(
+                    f"✅ 충전이 완료되었습니다!\n\n"
+                    f"• 충전 금액: {amount:.2f} USDT (약 {charge_krw:,.0f}원)\n"
+                    f"• 현재 잔액: {new_bal_krw:,.0f}원 (약 {new_bal_usdt:.2f} USDT)\n\n"
+                    f"아까 진행하시던 주문이 있습니다.\n"
+                    f"아래 버튼을 눌러 이어서 진행해주세요.",
+                    reply_markup=InlineKeyboardMarkup(keyboard)
+                )
+            else:
+                await checking_msg.edit_text(
+                    f"✅ 충전이 완료되었습니다!\n\n"
+                    f"• 충전 금액: {amount:.2f} USDT (약 {charge_krw:,.0f}원)\n"
+                    f"• 현재 잔액: {new_bal_krw:,.0f}원 (약 {new_bal_usdt:.2f} USDT)\n\n"
+                    f"이제 [💬 문자 발송] 메뉴에서 주문을 넣어주세요!"
+                )
             
             user = update.effective_user
             customer_name = user.first_name or "고객"
@@ -556,7 +581,9 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             await send_admin_alert(context, admin_msg)
             
-            context.user_data.clear()
+            context.user_data.pop('waiting_txid', None)
+            context.user_data.pop('charge_step', None)
+            context.user_data.pop('charge_txid', None)
             return
 
     if not context.user_data.get('contacts'):
