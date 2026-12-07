@@ -109,7 +109,7 @@ async def send_admin_alert(context: ContextTypes.DEFAULT_TYPE, message: str):
         print(f"관리자 알림 전송 실패: {e}")
 
 # ==========================================
-# 버튼 생성
+# 버튼 생성 (모든 화면에 뒤로가기 + 메인으로)
 # ==========================================
 def get_main_keyboard():
     keyboard = [
@@ -122,19 +122,29 @@ def get_main_keyboard():
 def get_send_keyboard():
     keyboard = [
         [InlineKeyboardButton("📝 단문 (70자 이하)", callback_data='type_short'), InlineKeyboardButton("📄 장문 (70자 초과)", callback_data='type_long')],
-        [InlineKeyboardButton("🔙 뒤로가기", callback_data='back_to_main')]
+        [InlineKeyboardButton("🏠 메인으로", callback_data='back_to_main')]
     ]
     return InlineKeyboardMarkup(keyboard)
 
 def get_name_option_keyboard(sms_type):
     keyboard = [
         [InlineKeyboardButton("👤 이름 포함", callback_data=f'name_yes_{sms_type}'), InlineKeyboardButton("🚫 이름 미포함", callback_data=f'name_no_{sms_type}')],
-        [InlineKeyboardButton("🔙 뒤로가기", callback_data='menu_send')]
+        [InlineKeyboardButton("🔙 뒤로가기", callback_data='menu_send'), InlineKeyboardButton("🏠 메인으로", callback_data='back_to_main')]
     ]
     return InlineKeyboardMarkup(keyboard)
 
 def get_back_keyboard():
-    return InlineKeyboardMarkup([[InlineKeyboardButton("🔙 뒤로가기", callback_data='back_to_main')]])
+    keyboard = [
+        [InlineKeyboardButton("🔙 뒤로가기", callback_data='back_to_main')],
+        [InlineKeyboardButton("🏠 메인으로", callback_data='back_to_main')]
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+def get_contact_found_keyboard():
+    keyboard = [
+        [InlineKeyboardButton("🔙 뒤로가기", callback_data='menu_send'), InlineKeyboardButton("🏠 메인으로", callback_data='back_to_main')]
+    ]
+    return InlineKeyboardMarkup(keyboard)
 
 def get_final_keyboard():
     keyboard = [
@@ -173,7 +183,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(caption, reply_markup=get_main_keyboard())
 
 # ==========================================
-# 2. 버튼 콜백 (원상복구)
+# 2. 버튼 콜백 (모든 화면에 뒤로가기 + 메인으로)
 # ==========================================
 async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -218,7 +228,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "입금 후 아래 [입금 완료 (TxID 입력)] 버튼을 눌러주세요."
         )
         keyboard = [[InlineKeyboardButton("✅ 입금 완료 (TxID 입력)", callback_data='charge_txid')],
-                    [InlineKeyboardButton("🔙 뒤로가기", callback_data='back_to_main')]]
+                    [InlineKeyboardButton("🔙 뒤로가기", callback_data='back_to_main'), InlineKeyboardButton("🏠 메인으로", callback_data='back_to_main')]]
         await query.message.reply_text(text=text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
 
     elif data == 'charge_txid':
@@ -228,7 +238,8 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "📝 **1단계: 트랜잭션 해시(TxID) 입력**\n\n"
             "입금하실 때 사용한 트랜잭션 해시(긴 영문+숫자)를 복사해서 붙여넣어 주세요."
         )
-        await query.message.reply_text(text=text)
+        keyboard = [[InlineKeyboardButton("🏠 메인으로", callback_data='back_to_main')]]
+        await query.message.reply_text(text=text, reply_markup=InlineKeyboardMarkup(keyboard))
 
     elif data == 'my_balance':
         bal_krw, bal_usdt = get_balance(user_id)
@@ -266,7 +277,8 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"이제 전화번호 파일(.xlsx)을 업로드하거나,\n"
             f"채팅창에 번호를 붙여넣기 해주세요."
         )
-        await query.message.reply_text(text=text)
+        keyboard = [[InlineKeyboardButton("🔙 뒤로가기", callback_data='menu_send'), InlineKeyboardButton("🏠 메인으로", callback_data='back_to_main')]]
+        await query.message.reply_text(text=text, reply_markup=InlineKeyboardMarkup(keyboard))
 
     elif data == 'back_to_main':
         text = "🦝 24시 너굴공장 에 오신 것을 환영합니다!\n\n아래 메뉴에서 원하시는 항목을 선택해주세요."
@@ -351,7 +363,7 @@ async def execute_send(update: Update, context: ContextTypes.DEFAULT_TYPE, conte
     if bal_krw < total_cost:
         keyboard = [
             [InlineKeyboardButton("💳 충전방법안내 바로가기", callback_data='charge_info')],
-            [InlineKeyboardButton("🔙 메인으로", callback_data='back_to_main')]
+            [InlineKeyboardButton("🔙 뒤로가기", callback_data='menu_send'), InlineKeyboardButton("🏠 메인으로", callback_data='back_to_main')]
         ]
         await update.message.reply_text(
             f"❌ **잔액이 부족합니다.**\n\n"
@@ -455,7 +467,7 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await loading_msg.edit_text("⚠️ 유효한 전화번호가 없습니다.")
             return
         context.user_data['contacts'] = contacts
-        await loading_msg.edit_text(f"✅ 총 {len(contacts)}건의 번호를 찾았습니다.\n\n이제 보내실 문자 내용을 입력해주세요.")
+        await loading_msg.edit_text(f"✅ 총 {len(contacts)}건의 번호를 찾았습니다.\n\n이제 보내실 문자 내용을 입력해주세요.", reply_markup=get_contact_found_keyboard())
     except Exception as e:
         await loading_msg.edit_text(f"❌ 파일 처리 중 에러: {str(e)}")
 
@@ -473,10 +485,12 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if charge_step == 'txid':
             context.user_data['charge_txid'] = text.strip()
             context.user_data['charge_step'] = 'address'
+            keyboard = [[InlineKeyboardButton("🏠 메인으로", callback_data='back_to_main')]]
             await update.message.reply_text(
                 "📝 **2단계: 본인 지갑 주소 입력**\n\n"
                 "입금하실 때 사용한 **본인의 지갑 주소(보낸 주소)** 를 입력해주세요.\n"
-                "(예: T로 시작하는 주소)"
+                "(예: T로 시작하는 주소)",
+                reply_markup=InlineKeyboardMarkup(keyboard)
             )
             return
             
@@ -530,21 +544,21 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         contacts = extract_contacts(raw_texts)
         if contacts:
             context.user_data['contacts'] = contacts
-            await update.message.reply_text(f"✅ 총 {len(contacts)}건의 번호를 찾았습니다.\n\n이제 보내실 문자 내용을 입력해주세요.")
+            await update.message.reply_text(f"✅ 총 {len(contacts)}건의 번호를 찾았습니다.\n\n이제 보내실 문자 내용을 입력해주세요.", reply_markup=get_contact_found_keyboard())
         return
 
     if context.user_data.get('contacts') and not context.user_data.get('total_price'):
         temp_contacts = extract_contacts(text.split('\n'))
         if len(temp_contacts) >= 2:
             context.user_data['contacts'] = temp_contacts
-            await update.message.reply_text(f"🔄 전화번호를 새로 입력하신 것 같아 다시 세팅했습니다.\n\n✅ 총 {len(temp_contacts)}건의 번호를 찾았습니다.\n\n이제 보내실 문자 내용을 입력해주세요.")
+            await update.message.reply_text(f"🔄 전화번호를 새로 입력하신 것 같아 다시 세팅했습니다.\n\n✅ 총 {len(temp_contacts)}건의 번호를 찾았습니다.\n\n이제 보내실 문자 내용을 입력해주세요.", reply_markup=get_contact_found_keyboard())
             return
 
     if context.user_data.get('contacts') and not context.user_data.get('total_price'):
         byte_len = len(text.encode('utf-8'))
         sms_type = context.user_data.get('sms_type', 'short')
         if sms_type == 'short' and byte_len > 70:
-            keyboard = [[InlineKeyboardButton("🔙 이전 항목으로 돌아가기", callback_data='menu_send')]]
+            keyboard = [[InlineKeyboardButton("🔙 뒤로가기", callback_data='menu_send'), InlineKeyboardButton("🏠 메인으로", callback_data='back_to_main')]]
             await update.message.reply_text(f"⚠️ 입력하신 내용은 {byte_len}자로, 단문 기준(70자)을 초과했습니다.\n\n70자가 초과되는 장문 내용은 [장문] 버튼을 클릭해주세요.\n\n아래 버튼을 눌러 메뉴로 돌아가실 수 있습니다.", reply_markup=InlineKeyboardMarkup(keyboard))
             return
         
