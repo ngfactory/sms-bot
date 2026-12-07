@@ -115,7 +115,7 @@ def get_main_keyboard():
     keyboard = [
         [InlineKeyboardButton("💬 문자 발송", callback_data='menu_send'), InlineKeyboardButton("💰 요금안내", callback_data='price_info')],
         [InlineKeyboardButton("💳 충전방법안내", callback_data='charge_info'), InlineKeyboardButton("💵 보유금", callback_data='my_balance')],
-        [InlineKeyboardButton("📋 내 주문 내역", callback_data='my_order'), InlineKeyboardButton("🎧 고객센터", url=f"https://t.me/{ADMIN_TELEGRAM}")]
+        [InlineKeyboardButton("🎧 고객센터", url=f"https://t.me/{ADMIN_TELEGRAM}")]
     ]
     return InlineKeyboardMarkup(keyboard)
 
@@ -173,19 +173,13 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(caption, reply_markup=get_main_keyboard())
 
 # ==========================================
-# 2. 버튼 콜백 (메시지 삭제 기능 추가)
+# 2. 버튼 콜백 (원상복구)
 # ==========================================
 async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
     data = query.data
     user_id = update.effective_user.id
-
-    # ⭐ 메시지 삭제 (이전 메시지 지우기)
-    try:
-        await query.message.delete()
-    except:
-        pass
 
     if data == 'menu_send':
         bal_krw, bal_usdt = get_balance(user_id)
@@ -245,32 +239,6 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"(잔액은 충전 후 자동으로 누적되며, 발송 시 차감됩니다.)"
         )
         await query.message.reply_text(text=text, reply_markup=get_back_keyboard())
-
-    # ⭐ 내 주문 내역 확인 버튼
-    elif data == 'my_order':
-        contacts = context.user_data.get('contacts', [])
-        content = context.user_data.get('content', '')
-        total_count = len(contacts) if contacts else 0
-        unit_price = context.user_data.get('unit_price', 0)
-        total_price = context.user_data.get('total_price', 0)
-        sms_type = context.user_data.get('sms_type', 'short')
-        include_name = context.user_data.get('include_name', False)
-        
-        if total_count == 0:
-            text = "📋 아직 진행 중인 주문이 없습니다.\n\n[💬 문자 발송] 메뉴에서 새 주문을 시작해주세요."
-        else:
-            type_name = {'short': '단문', 'long': '장문'}.get(sms_type, '문자')
-            name_text = "이름 포함" if include_name else "이름 미포함"
-            text = (
-                f"📋 **내 주문 내역**\n\n"
-                f"• 발송 유형: {type_name}\n"
-                f"• 이름 포함: {name_text}\n"
-                f"• 발송 건수: {total_count:,}건\n"
-                f"• 단가: {unit_price:,}원\n"
-                f"• **총 결제 금액: {total_price:,}원**\n\n"
-                f"• 문자 내용: {content[:50]}{'...' if len(content) > 50 else ''}"
-            )
-        await query.message.reply_text(text=text, reply_markup=get_back_keyboard(), parse_mode='Markdown')
 
     elif data.startswith('type_'):
         sms_type = data.split('_')[1]
@@ -499,7 +467,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if text.startswith('/'): return
     user_id = update.effective_user.id
 
-    # 1. TxID 입력 대기 중
     if context.user_data.get('waiting_txid'):
         charge_step = context.user_data.get('charge_step', 'txid')
         
@@ -558,7 +525,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data.clear()
             return
 
-    # 2. 번호 입력 단계
     if not context.user_data.get('contacts'):
         raw_texts = text.split('\n')
         contacts = extract_contacts(raw_texts)
@@ -567,7 +533,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(f"✅ 총 {len(contacts)}건의 번호를 찾았습니다.\n\n이제 보내실 문자 내용을 입력해주세요.")
         return
 
-    # 3. 실수 방지
     if context.user_data.get('contacts') and not context.user_data.get('total_price'):
         temp_contacts = extract_contacts(text.split('\n'))
         if len(temp_contacts) >= 2:
@@ -575,7 +540,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(f"🔄 전화번호를 새로 입력하신 것 같아 다시 세팅했습니다.\n\n✅ 총 {len(temp_contacts)}건의 번호를 찾았습니다.\n\n이제 보내실 문자 내용을 입력해주세요.")
             return
 
-    # 4. 내용 입력 단계
     if context.user_data.get('contacts') and not context.user_data.get('total_price'):
         byte_len = len(text.encode('utf-8'))
         sms_type = context.user_data.get('sms_type', 'short')
